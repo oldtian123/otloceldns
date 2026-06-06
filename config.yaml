@@ -1,0 +1,17 @@
+listen: "127.0.0.1:53"
+
+upstreams:
+  - "223.5.5.5:53"
+  - "1.1.1.1:53"
+
+rules:
+  - domain: "*.home.arpa"
+    ip: "192.168.1.100"
+  - domain: "*.lab.arpa"
+    ip: "192.168.1.200"
+  - domain: "nas.home.arpa"
+    ip: "192.168.1.50"
+
+log:
+  level: "info"
+  file: "./logs/localdns.log"
