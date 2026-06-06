@@ -1,5 +1,23 @@
-.gocache/
-logs/
+# Build artifacts
 localdns
 localdns.exe
+*.exe
 *.test
+
+# Logs
+logs/
+*.log
+
+# Local Go caches
+.gocache/
+
+# Local/private configuration
+config.local.yaml
+config.private.yaml
+.env
+.env.*
+
+# Temporary files
+hosts.test
+*.tmp
+*.bak

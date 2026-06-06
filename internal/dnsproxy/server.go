@@ -34,41 +34,49 @@ func (s *Server) Run(ctx context.Context) error {
 	mux := dns.NewServeMux()
 	mux.HandleFunc(".", s.handleDNS)
 
-	udpServer := &dns.Server{Addr: s.cfg.Listen, Net: "udp", Handler: mux}
-	tcpServer := &dns.Server{Addr: s.cfg.Listen, Net: "tcp", Handler: mux}
+	servers := make([]*dns.Server, 0, len(s.cfg.Listen)*2)
+	for _, addr := range s.cfg.Listen {
+		servers = append(servers,
+			&dns.Server{Addr: addr, Net: "udp", Handler: mux},
+			&dns.Server{Addr: addr, Net: "tcp", Handler: mux},
+		)
+	}
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, len(servers))
 	var wg sync.WaitGroup
-	start := func(name string, server *dns.Server) {
+	start := func(server *dns.Server) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			if err := server.ListenAndServe(); err != nil {
-				errCh <- fmt.Errorf("%s DNS server: %w", name, err)
+				errCh <- fmt.Errorf("%s DNS server %s: %w", server.Net, server.Addr, err)
 			}
 		}()
 	}
 
 	s.log.Infof("LocalDNS started")
-	s.log.Infof("Listen: %s", s.cfg.Listen)
+	s.log.Infof("Listen: %s", strings.Join(s.cfg.Listen, ", "))
 	s.log.Infof("Upstreams: %s", strings.Join(s.cfg.Upstreams, ", "))
 	s.log.Infof("Rules loaded: %d", len(s.cfg.Rules))
 
-	start("udp", udpServer)
-	start("tcp", tcpServer)
+	for _, server := range servers {
+		start(server)
+	}
 
 	select {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = udpServer.ShutdownContext(shutdownCtx)
-		_ = tcpServer.ShutdownContext(shutdownCtx)
+		for _, server := range servers {
+			_ = server.ShutdownContext(shutdownCtx)
+		}
 		wg.Wait()
 		s.log.Infof("LocalDNS stopped")
 		return nil
 	case err := <-errCh:
-		_ = udpServer.Shutdown()
-		_ = tcpServer.Shutdown()
+		for _, server := range servers {
+			_ = server.Shutdown()
+		}
 		wg.Wait()
 		return err
 	}
@@ -86,18 +94,23 @@ func (s *Server) handleDNS(w dns.ResponseWriter, req *dns.Msg) {
 	localResp.SetReply(req)
 	localResp.Authoritative = true
 
-	allLocal := true
+	allQuestionsMatchedLocalRules := true
 	for _, q := range req.Question {
-		if q.Qtype != dns.TypeA {
-			allLocal = false
-			break
-		}
-
 		result := s.matcher.Match(q.Name)
 		name := config.NormalizeDomain(q.Name)
 		if !result.Matched {
-			allLocal = false
+			allQuestionsMatchedLocalRules = false
 			break
+		}
+
+		qType := dns.TypeToString[q.Qtype]
+		if qType == "" {
+			qType = fmt.Sprintf("TYPE%d", q.Qtype)
+		}
+
+		if q.Qtype != dns.TypeA {
+			s.log.Infof("[LOCAL] %s %s -> no local answer matched %s", name, qType, result.Domain)
+			continue
 		}
 
 		rr := &dns.A{
@@ -113,7 +126,7 @@ func (s *Server) handleDNS(w dns.ResponseWriter, req *dns.Msg) {
 		s.log.Infof("[LOCAL] %s A -> %s matched %s", name, result.IP, result.Domain)
 	}
 
-	if allLocal {
+	if allQuestionsMatchedLocalRules {
 		_ = w.WriteMsg(localResp)
 		return
 	}
@@ -129,7 +142,11 @@ func (s *Server) handleDNS(w dns.ResponseWriter, req *dns.Msg) {
 		return
 	}
 
-	s.log.Infof("[PROXY] %s %s -> upstream %s", qName, dns.TypeToString[q.Qtype], upstream)
+	qType := dns.TypeToString[q.Qtype]
+	if qType == "" {
+		qType = fmt.Sprintf("TYPE%d", q.Qtype)
+	}
+	s.log.Infof("[PROXY] %s %s -> upstream %s", qName, qType, upstream)
 	_ = w.WriteMsg(resp)
 }
 

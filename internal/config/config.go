@@ -11,11 +11,13 @@ import (
 )
 
 type Config struct {
-	Listen    string    `yaml:"listen"`
-	Upstreams []string  `yaml:"upstreams"`
-	Rules     []Rule    `yaml:"rules"`
-	Log       LogConfig `yaml:"log"`
+	Listen    ListenAddresses `yaml:"listen"`
+	Upstreams []string        `yaml:"upstreams"`
+	Rules     []Rule          `yaml:"rules"`
+	Log       LogConfig       `yaml:"log"`
 }
+
+type ListenAddresses []string
 
 type Rule struct {
 	Domain string `yaml:"domain"`
@@ -59,7 +61,7 @@ func Load(path string) (Loaded, error) {
 
 func Default() Config {
 	return Config{
-		Listen:    "127.0.0.1:53",
+		Listen:    ListenAddresses{"127.0.0.1:53", "[::1]:53"},
 		Upstreams: []string{"223.5.5.5:53", "1.1.1.1:53"},
 		Log: LogConfig{
 			Level: "info",
@@ -102,14 +104,24 @@ func ResolvePath(path string) (string, error) {
 }
 
 func (c *Config) ApplyDefaultsAndValidate() error {
-	if strings.TrimSpace(c.Listen) == "" {
-		c.Listen = "127.0.0.1:53"
+	if len(c.Listen) == 0 {
+		c.Listen = ListenAddresses{"127.0.0.1:53", "[::1]:53"}
 	}
-	listen, err := normalizeListenAddress(c.Listen)
-	if err != nil {
-		return fmt.Errorf("invalid listen address: %w", err)
+
+	normalizedListen := make([]string, 0, len(c.Listen))
+	seenListen := map[string]bool{}
+	for _, listen := range c.Listen {
+		normalized, err := normalizeListenAddress(listen)
+		if err != nil {
+			return fmt.Errorf("invalid listen address %q: %w", listen, err)
+		}
+		if seenListen[normalized] {
+			continue
+		}
+		seenListen[normalized] = true
+		normalizedListen = append(normalizedListen, normalized)
 	}
-	c.Listen = listen
+	c.Listen = normalizedListen
 
 	if len(c.Upstreams) == 0 {
 		c.Upstreams = []string{"223.5.5.5:53", "1.1.1.1:53"}
@@ -179,6 +191,9 @@ func normalizeListenAddress(addr string) (string, error) {
 		return net.JoinHostPort(host, port), nil
 	}
 	if strings.Count(addr, ":") == 0 {
+		return net.JoinHostPort(addr, "53"), nil
+	}
+	if ip := net.ParseIP(addr); ip != nil {
 		return net.JoinHostPort(addr, "53"), nil
 	}
 	return "", errors.New("address must be host:port")
