@@ -88,34 +88,6 @@ log:
   file: "./logs/localdns.log"
 ```
 
-如果你要把项目上传到 GitHub，建议不要提交包含真实内网域名、内网 IP、家庭网络结构的私有配置。可以把真实配置保存为 `config.local.yaml`，然后运行：
-
-```powershell
-.\localdns.exe run --config .\config.local.yaml
-```
-
-安装服务时也可以指定私有配置路径：
-
-```powershell
-.\localdns.exe install --config "D:\Tools\LocalDNS\config.local.yaml"
-```
-
-## 命令
-
-```text
-localdns run
-localdns install
-localdns uninstall
-localdns start
-localdns stop
-localdns restart
-localdns test <domain>
-localdns hosts preview
-localdns hosts apply
-localdns hosts remove
-localdns version
-```
-
 说明：
 
 - `run`：前台运行，适合调试。
